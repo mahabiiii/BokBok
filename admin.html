@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BokBok Admin</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:16px;font:14px system-ui,sans-serif;color:#e8fff6;min-height:100vh;background:radial-gradient(60% 40% at 10% 0,#0f4d3b,transparent),#07110e}
+.g{background:rgba(255,255,255,.06);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.13);border-radius:18px;padding:14px;margin-bottom:12px}
+h1{margin:0 0 12px;color:#2dffb0;text-shadow:0 0 14px #2dffb0}h3{margin:0 0 8px}
+.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}.k div{text-align:center;font-size:12px;color:#8fb5a8}.k b{display:block;font-size:28px;color:#2dffb0}
+input,button{font:inherit;color:inherit;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.2);border-radius:10px;padding:7px 10px}button{cursor:pointer}button:hover{border-color:#2dffb0}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px 6px;border-bottom:1px solid rgba(255,255,255,.08);font-size:13px;word-break:break-all}
+.w{display:inline-flex;gap:4px;margin:3px;padding:3px 8px;border-radius:99px;background:rgba(255,90,217,.15);border:1px solid rgba(255,90,217,.4)}.w b{cursor:pointer}
+.s{max-height:260px;overflow:auto}.t{color:#8fb5a8}.e{color:#6ef0ff}
+</style></head><body>
+<div id="lg" class="g"><h1>BokBok · বকবক</h1><input id="pw" type="password" placeholder="Admin password"> <button id="ok">Login</button></div>
+<div id="db" hidden>
+<h1>BokBok Admin</h1>
+<div class="g k" id="k"></div>
+<div class="g"><h3>Safety filter <span class="t">(end a word with * to match suffixes)</span></h3><div id="w"></div><input id="nw" placeholder="add word"> <button id="aw">Add</button></div>
+<div class="g"><h3>Bans</h3><div class="s"><table id="b"></table></div><br><input id="bk" placeholder="d:deviceId or i:1.2.3.4"> <input id="bh" type="number" placeholder="hours (0 = permanent)" style="width:170px"> <button id="bb">Ban</button></div>
+<div class="g"><h3>Reports</h3><div class="s"><table id="r"></table></div></div>
+<div class="g"><h3>Live logs <span class="t">(events only, no message content)</span></h3><div class="s"><table id="l"></table></div></div>
+</div>
+<script>
+let key=sessionStorage.k||'',tm;const $=s=>document.querySelector(s);
+const api=async(p,b)=>{const r=await fetch('/api/admin/'+p,{method:b?'POST':'GET',headers:{'x-admin-key':key,'content-type':'application/json'},body:b?JSON.stringify(b):undefined});if(r.status===401){sessionStorage.k='';clearInterval(tm);$('#lg').hidden=false;$('#db').hidden=true;throw 0}return r.json()};
+const row=(t,c)=>{const r=document.createElement('tr');c.forEach(x=>{const d=document.createElement(t);if(x instanceof Node)d.append(x);else d.textContent=x;r.append(d)});return r};
+const tm2=t=>new Date(t).toLocaleTimeString();
+async function load(){const s=await api('stats');$('#lg').hidden=true;$('#db').hidden=false;
+ $('#k').replaceChildren(...[['Online',s.online],['Chatting',s.chatting],['Waiting',s.queue],['Rooms',s.rooms],['Bans',s.bans.length],['Reports',s.reports.length]].map(([a,b])=>{const d=document.createElement('div'),n=document.createElement('b');n.textContent=b;d.append(n,a);return d}));
+ $('#w').replaceChildren(...s.words.map(w=>{const sp=document.createElement('span');sp.className='w';sp.append(w);const x=document.createElement('b');x.textContent='×';x.onclick=async()=>{await api('words',{remove:w});load()};sp.append(x);return sp}));
+ $('#b').replaceChildren(row('th',['Key','Level','Until','Why','']),...s.bans.map(b=>{const u=document.createElement('button');u.textContent='Unban';u.onclick=async()=>{await api('unban',{key:b.key,reset:confirm('Also reset offense count?')});load()};return row('td',[b.key,b.level===3?'Permanent':'L'+b.level,b.until?tm2(b.until):'never',b.why,u])}));
+ $('#r').replaceChildren(row('th',['Time','Target','By','Reason','Reports']),...s.reports.map(r=>row('td',[tm2(r.t),r.target,r.by,r.why,r.n])));
+ $('#l').replaceChildren(...s.logs.map(l=>row('td',[tm2(l.t),l.ev,l.d])))}
+const go=()=>{load().then(()=>{clearInterval(tm);tm=setInterval(()=>load().catch(()=>{}),2000)}).catch(()=>{})};
+$('#ok').onclick=()=>{key=$('#pw').value;sessionStorage.k=key;go()};if(key)go();
+$('#aw').onclick=async()=>{await api('words',{add:$('#nw').value});$('#nw').value='';load()};
+$('#bb').onclick=async()=>{await api('ban',{key:$('#bk').value,hours:$('#bh').value});load()};
+</script></body></html>
