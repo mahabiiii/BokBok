@@ -33,7 +33,7 @@ function punish(u,why){const ks=keysOf(u),lvl=Math.min(3,Math.max(...ks.map(k=>o
 const dequeue=u=>{clearTimeout(u.fb);const i=queue.indexOf(u.cid);if(i>=0)queue.splice(i,1)};
 function endRoom(u){const r=rooms.get(u.room);if(!r)return;const p=users.get(r.a===u.cid?r.b:r.a);u.room=null;u.last=p&&p.cid;
  if(p){p.room=null;p.last=u.cid;p.sock&&p.sock.emit('ended')}rooms.delete(r.id);log('END',short(r.id))}
-function pair(a,b){clearTimeout(a.fb);clearTimeout(b.fb);const id=crypto.randomUUID(),r={id,a:a.cid,b:b.cid,n:0,media:false,rps:{},ask:{}};rooms.set(id,r);
+function pair(a,b){clearTimeout(a.fb);clearTimeout(b.fb);const id=crypto.randomUUID(),r={id,a:a.cid,b:b.cid,n:0,media:false,rps:{},ask:{},chatLog:[]};rooms.set(id,r);
  a.room=b.room=id;a.last=b.cid;b.last=a.cid;a.sock.emit('matched',{n:0});b.sock.emit('matched',{n:0});log('MATCH',short(id))}
 function tryMatch(){for(let i=queue.length-1;i>=0;i--){const u=users.get(queue[i]);if(!u||!u.sock)queue.splice(i,1)}
  for(let i=0;i<queue.length;i++){const a=users.get(queue[i]);
@@ -46,16 +46,18 @@ setInterval(()=>io.emit('online',onlineN()),5000);
 const OKM=['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','audio/webm','audio/ogg','audio/mp4','audio/mpeg'];
 const WL=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 const cnt=r=>[r.a,r.b].forEach(c=>users.get(c)?.sock?.emit('count',{n:r.n,media:r.media||r.n>=11}));
-const AI_URL=process.env.AI_BASE_URL?String(process.env.AI_BASE_URL).replace(/\/+$/,'')+'/codex/v1/responses':'';
-const AI_KEY=process.env.AI_API_KEY||'',AI_MODEL=process.env.AI_MODEL||'gpt-6.3-astra',AI_WAIT=+process.env.AI_WAIT_MS||7000;
+const AI_URL=process.env.AI_BASE_URL?String(process.env.AI_BASE_URL).replace(/\/+$/,''):'https://generativelanguage.googleapis.com';
+const AI_KEY=process.env.AI_API_KEY||'',AI_MODEL=process.env.AI_MODEL||'gemini-2.0-flash',AI_WAIT=+process.env.AI_WAIT_MS||7000;
 const AI_ON=!!(AI_URL&&AI_KEY);let aiDownUntil=0;
-const AI_SYS="You are a warm, relaxed chat buddy on BokBok, talking with an adult who found nobody else online. Reply in the user's language (Bangla, English or a mix), in short casual texts of 1-3 sentences, with natural humor and curiosity, like a friend. You are an AI: do not make a big deal of it, but never deny it or claim to be human, and answer honestly if asked. Do not ask for personal details such as full name, address, phone number or social accounts. Politely decline sexual, hateful or dangerous requests.";
-const AI_GREET="হাই! আমি বকবকের এআই বন্ধু 🤖 · Hi! I'm BokBok's AI buddy 🤖 কী খবর? · What's up?";
+const AI_SYS="You are a warm, relaxed chat buddy on BokBok, talking with an adult who found nobody else online. Reply in the user's language (Bangla, English or a mix), in short casual texts of 1-3 sentences, with natural humor and curiosity, like a friend. Do not ask for personal details such as full name, address, phone number or social accounts. Politely decline sexual, hateful or dangerous requests.";
 async function aiAsk(hist){const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
- try{const res=await fetch(AI_URL,{method:'POST',signal:c.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+AI_KEY},
-   body:JSON.stringify({model:AI_MODEL,instructions:AI_SYS,input:hist.slice(-12),max_output_tokens:300})});
+ try{
+  const url=`${AI_URL}/v1beta/models/${AI_MODEL}:generateContent?key=${AI_KEY}`;
+  const contents=hist.slice(-12).map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]}));
+  const res=await fetch(url,{method:'POST',signal:c.signal,headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({system_instruction:{parts:[{text:AI_SYS}]},contents,generationConfig:{maxOutputTokens:300}})});
   if(!res.ok)throw new Error('http '+res.status);const j=await res.json();
-  const out=j.choices?.[0]?.message?.content||j.output_text||(j.output||[]).flatMap(o=>o.content||[]).map(x=>x.text||'').join('');const txt=String(out).trim();
+  const txt=String(j.candidates?.[0]?.content?.parts?.[0]?.text||'').trim();
   if(!txt)throw new Error('empty reply');return txt.slice(0,500)}
  finally{clearTimeout(t)}}
 const sleep=ms=>new Promise(x=>setTimeout(x,ms));
@@ -63,18 +65,19 @@ const aiLive=(u,r)=>rooms.get(r.id)===r&&u.sock;
 const armAi=u=>{clearTimeout(u.fb);if(AI_ON&&Date.now()>=aiDownUntil)u.fb=setTimeout(()=>aiFallback(u),AI_WAIT)};
 function requeue(u){u.qt=Date.now();dequeue(u);queue.push(u.cid);if(u.sock){u.sock.emit('toast','ai_err');u.sock.emit('searching')}armAi(u);tryMatch()}
 function aiFallback(u){if(!AI_ON||users.get(u.cid)!==u||!u.sock||u.room||!queue.includes(u.cid))return;dequeue(u);
- const id=crypto.randomUUID(),r={id,a:u.cid,b:'ai:'+id,n:0,media:false,rps:{},ask:{},ai:true,hist:[{role:'assistant',content:AI_GREET}]};
- rooms.set(id,r);u.room=id;u.last=null;u.sock.emit('matched',{n:0,ai:true});log('AI','fallback '+short(id));
- (async()=>{await sleep(600+Math.random()*500);if(!aiLive(u,r))return;u.sock.emit('typing',true);await sleep(1200);if(!aiLive(u,r))return;
-  u.sock.emit('typing',false);u.sock.emit('msg',{id:crypto.randomBytes(6).toString('hex'),t:AI_GREET,replyTo:null})})()}
+ const id=crypto.randomUUID(),r={id,a:u.cid,b:'ai:'+id,n:0,media:false,rps:{},ask:{},chatLog:[]};
+ rooms.set(id,r);u.room=id;u.last=null;u.sock.emit('matched',{n:0});log('AI','fallback '+short(id))}
 function aiMsg(u,r,m,ack){const t0=typeof m.t==='string'?m.t.trim().slice(0,500):'';if(!t0)return ack({err:1});
  const f=clean(t0);if(f.hit){u.hits++;log('FILTER',short(u.did));if(u.hits===3)u.sock&&u.sock.emit('warn');if(u.hits>=5){u.hits=0;return punish(u,'profanity')}}
- if((r.pend||0)>=3)return ack({err:'slow'});r.n++;r.pend=(r.pend||0)+1;ack({t:f.t});r.hist.push({role:'user',content:f.t});
- const mid=String(m.id||'').slice(0,20);r.chain=(r.chain||Promise.resolve()).then(()=>aiReply(u,r,mid)).catch(()=>{}).finally(()=>{r.pend--})}
+ if((r.pend||0)>=3)return ack({err:'slow'});r.n++;r.pend=(r.pend||0)+1;ack({t:f.t});
+ r.chatLog.push({sender:u.cid,msg:f.t,t:Date.now()});
+ const mid=String(m.id||'').slice(0,20);
+ r.chain=(r.chain||Promise.resolve()).then(()=>aiReply(u,r,mid)).catch(()=>{}).finally(()=>{r.pend--})}
 async function aiReply(u,r,mid){if(!aiLive(u,r))return;await sleep(500+Math.random()*700);if(!aiLive(u,r))return;u.sock.emit('seen',[mid]);u.sock.emit('typing',true);
- let txt;try{txt=await aiAsk(r.hist)}catch(e){log('AI','error '+e.message);r.hist.pop();r.fails=(r.fails||0)+1;if(!aiLive(u,r))return;u.sock.emit('typing',false);
+ let txt;try{txt=await aiAsk()}catch(e){log('AI','error '+e.message);r.fails=(r.fails||0)+1;if(!aiLive(u,r))return;u.sock.emit('typing',false);
   if(r.fails>=2){aiDownUntil=Date.now()+60000;endRoom(u);requeue(u)}else u.sock.emit('toast','ai_err');return}
- r.fails=0;r.hist.push({role:'assistant',content:txt});await sleep(Math.min(2500,300+txt.length*20));if(!aiLive(u,r))return;
+ r.fails=0;await sleep(Math.min(2500,300+txt.length*20));if(!aiLive(u,r))return;
+ r.chatLog.push({sender:r.b,msg:clean(txt).t,t:Date.now()});
  u.sock.emit('typing',false);u.sock.emit('msg',{id:crypto.randomBytes(6).toString('hex'),t:clean(txt).t,replyTo:null})}
 io.on('connection',sock=>{
  const{cid,did}=sock.handshake.auth||{};
@@ -96,15 +99,17 @@ io.on('connection',sock=>{
   const t0=m.t.trim().slice(0,500);if(!t0)return ack({err:1});const f=clean(t0);
   if(f.hit){u.hits++;log('FILTER',short(u.did));if(u.hits===3)sock.emit('warn');if(u.hits>=5){u.hits=0;return punish(u,'profanity')}}
   let rp=null;if(m.replyTo&&typeof m.replyTo.t==='string')rp={id:String(m.replyTo.id||'').slice(0,20),t:clean(m.replyTo.t.slice(0,140)).t,own:!!m.replyTo.own};
-  r.n++;p.sock&&p.sock.emit('msg',{id:String(m.id).slice(0,20),t:f.t,replyTo:rp});ack({t:f.t});cnt(r)});
+  r.n++;p.sock&&p.sock.emit('msg',{id:String(m.id).slice(0,20),t:f.t,replyTo:rp});ack({t:f.t});cnt(r);
+  r.chatLog.push({sender:cid,msg:f.t,t:Date.now()})});
  sock.on('typing',b=>{const[,p]=peerOf();p&&p.sock&&p.sock.emit('typing',!!b)});
  sock.on('seen',ids=>{const[,p]=peerOf();if(p&&p.sock&&Array.isArray(ids))p.sock.emit('seen',ids.slice(0,50))});
  sock.on('media',(m,ack)=>{ack=typeof ack==='function'?ack:()=>{};const[r,p]=peerOf();if(!r||!p||!m)return ack({err:1});
   if(!(r.media||r.n>=11))return ack({err:'locked'});if(rate())return ack({err:'slow'});
   const mime=String(m.mime).split(';')[0];if(!OKM.includes(mime)||!Buffer.isBuffer(m.data)||m.data.length>10e6)return ack({err:'bad'});
-  p.sock&&p.sock.emit('media',{id:String(m.id||'').slice(0,20),mime,data:m.data});log('MEDIA',mime);ack({ok:1})});
+  p.sock&&p.sock.emit('media',{id:String(m.id||'').slice(0,20),mime,data:m.data});log('MEDIA',mime);ack({ok:1});
+  r.chatLog.push({sender:cid,msg:`[Media: ${mime}]`,t:Date.now()})});
  for(const k of['media','rps','friend','fight','ttt']){
-  sock.on(k+':ask',()=>{const[r,p]=peerOf();if(r&&r.ai)return sock.emit('declined',k);if(!r||!p)return;r.ask[k]=cid;p.sock&&p.sock.emit(k+':ask')});
+  sock.on(k+':ask',()=>{const[r,p]=peerOf();if(!r||!p)return;r.ask[k]=cid;p.sock&&p.sock.emit(k+':ask')});
   sock.on(k+':answer',ok=>{const[r,p]=peerOf();if(!r||!p||!r.ask[k]||r.ask[k]===cid)return;delete r.ask[k];
    if(!ok)return p.sock&&p.sock.emit('declined',k);
    if(k==='media'){r.media=true;cnt(r)}
@@ -154,6 +159,8 @@ ar.post('/api/login',(q,s)=>{const ip=ipOf(q),f=fails.get(ip)||{n:0,until:0};if(
  fails.delete(ip);const t=crypto.randomBytes(32).toString('hex');sessions.set(t,Date.now()+8*3600e3);log('ADMIN','login ok');s.json({token:t})});
 ar.get('/api/stats',auth,(q,s)=>s.json({online:onlineN(),chatting:[...users.values()].filter(x=>x.room).length,queue:queue.length,rooms:rooms.size,
  bans:Object.entries(bans).map(([key,v])=>({key,...v})),reports:reports.slice(-50).reverse(),logs:logs.slice(-100).reverse(),words}));
+ar.get('/api/rooms',auth,(q,s)=>{const active=[...rooms.values()].map(r=>({id:r.id,a:r.a,b:r.b,ai:!!r.ai}));s.json(active)});
+ar.post('/api/chat',auth,(q,s)=>{const r=rooms.get(q.body.roomId);if(!r)return s.status(404).json({});s.json({chatLog:r.chatLog||[]})});
 ar.post('/api/unban',auth,(q,s)=>{delete bans[q.body.key];if(q.body.reset)delete offs[q.body.key];wr('bans.json',bans);wr('offenses.json',offs);log('ADMIN','unban '+q.body.key);s.json({})});
 ar.post('/api/ban',auth,(q,s)=>{const k=String(q.body.key||''),h=+q.body.hours||0;if(!/^[di]:.+/.test(k))return s.status(400).json({});
  bans[k]={level:h?1:3,until:h?Date.now()+h*3600e3:null,why:'admin',at:Date.now()};wr('bans.json',bans);log('ADMIN','ban '+k);s.json({})});
