@@ -210,7 +210,7 @@ addEventListener('focus',()=>{if(pend.length){socket.emit('seen',pend);pend=[]}}
 socket.on('msg',m=>{if(state==='home')return;$('#ty').hidden=true;const b=bubble(false,m.id,m.t);b._c.textContent=m.t;if(m.replyTo)addQuote(b,m.replyTo,m.replyTo.own?L('them'):L('you'));seen(m.id)});
 socket.on('seen',ids=>ids.forEach(i=>{const w=msgs.querySelector('[data-mid="'+CSS.escape(i)+'"]');if(w&&w._t){w._t.textContent='✓✓';w._t.classList.add('seen')}}));
 function send(){const t=inp.value.trim();if(!t||state!=='chat')return;const mid=uid().slice(0,12),b=bubble(true,mid,t.slice(0,140)),rp=reply;b._c.textContent=t;if(rp)addQuote(b,rp,rp.own?L('you'):L('them'));clearReply();inp.value='';inp.style.height='';socket.emit('typing',false);
- socket.emit('msg',{id:mid,t,replyTo:rp},a=>{if(a&&a.t){b._c.textContent=a.t;b.dataset.snip=a.t.slice(0,140)}else if(a&&a.err)b.remove()})}
+ socket.emit('msg',{id:mid,t,replyTo:rp},a=>{if(a&&a.t){b._c.textContent=a.t;b.dataset.snip=a.t.slice(0,140)}})}
 $('#sd').onclick=send;inp.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
 let tt=0;inp.oninput=()=>{inp.style.height='auto';inp.style.height=Math.min(96,inp.scrollHeight)+'px';if(Date.now()-tt>1500){tt=Date.now();socket.emit('typing',true);setTimeout(()=>socket.emit('typing',!!inp.value),1800)}};
 // ---------- reply ----------
