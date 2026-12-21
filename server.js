@@ -53,7 +53,7 @@ const AI_SYS="You are a warm, relaxed chat buddy on BokBok, talking with an adul
 async function aiAsk(hist){const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
  try{
   const url=`${AI_URL}/v1beta/models/${AI_MODEL}:generateContent?key=${AI_KEY}`;
-  const contents=hist.slice(-12).map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]}));
+  const contents=(hist||[]).slice(-12).map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]}));
   const res=await fetch(url,{method:'POST',signal:c.signal,headers:{'Content-Type':'application/json'},
    body:JSON.stringify({system_instruction:{parts:[{text:AI_SYS}]},contents,generationConfig:{maxOutputTokens:300}})});
   if(!res.ok)throw new Error('http '+res.status);const j=await res.json();
@@ -65,18 +65,22 @@ const aiLive=(u,r)=>rooms.get(r.id)===r&&u.sock;
 const armAi=u=>{clearTimeout(u.fb);if(AI_ON&&Date.now()>=aiDownUntil)u.fb=setTimeout(()=>aiFallback(u),AI_WAIT)};
 function requeue(u){u.qt=Date.now();dequeue(u);queue.push(u.cid);if(u.sock){u.sock.emit('toast','ai_err');u.sock.emit('searching')}armAi(u);tryMatch()}
 function aiFallback(u){if(!AI_ON||users.get(u.cid)!==u||!u.sock||u.room||!queue.includes(u.cid))return;dequeue(u);
- const id=crypto.randomUUID(),r={id,a:u.cid,b:'ai:'+id,n:0,media:false,rps:{},ask:{},chatLog:[]};
+ const id=crypto.randomUUID(),r={id,a:u.cid,b:'ai:'+id,n:0,media:false,rps:{},ask:{},chatLog:[],hist:[]};
  rooms.set(id,r);u.room=id;u.last=null;u.sock.emit('matched',{n:0});log('AI','fallback '+short(id))}
 function aiMsg(u,r,m,ack){const t0=typeof m.t==='string'?m.t.trim().slice(0,500):'';if(!t0)return ack({err:1});
  const f=clean(t0);if(f.hit){u.hits++;log('FILTER',short(u.did));if(u.hits===3)u.sock&&u.sock.emit('warn');if(u.hits>=5){u.hits=0;return punish(u,'profanity')}}
  if((r.pend||0)>=3)return ack({err:'slow'});r.n++;r.pend=(r.pend||0)+1;ack({t:f.t});
+ if(!r.hist)r.hist=[];
+ r.hist.push({role:'user',content:f.t});
  r.chatLog.push({sender:u.cid,msg:f.t,t:Date.now()});
  const mid=String(m.id||'').slice(0,20);
  r.chain=(r.chain||Promise.resolve()).then(()=>aiReply(u,r,mid)).catch(()=>{}).finally(()=>{r.pend--})}
 async function aiReply(u,r,mid){if(!aiLive(u,r))return;await sleep(500+Math.random()*700);if(!aiLive(u,r))return;u.sock.emit('seen',[mid]);u.sock.emit('typing',true);
- let txt;try{txt=await aiAsk()}catch(e){log('AI','error '+e.message);r.fails=(r.fails||0)+1;if(!aiLive(u,r))return;u.sock.emit('typing',false);
+ let txt;try{txt=await aiAsk(r.hist)}catch(e){log('AI','error '+e.message);r.fails=(r.fails||0)+1;if(!aiLive(u,r))return;u.sock.emit('typing',false);
   if(r.fails>=2){aiDownUntil=Date.now()+60000;endRoom(u);requeue(u)}else u.sock.emit('toast','ai_err');return}
  r.fails=0;await sleep(Math.min(2500,300+txt.length*20));if(!aiLive(u,r))return;
+ if(!r.hist)r.hist=[];
+ r.hist.push({role:'assistant',content:txt});
  r.chatLog.push({sender:r.b,msg:clean(txt).t,t:Date.now()});
  u.sock.emit('typing',false);u.sock.emit('msg',{id:crypto.randomBytes(6).toString('hex'),t:clean(txt).t,replyTo:null})}
 io.on('connection',sock=>{
@@ -100,6 +104,7 @@ io.on('connection',sock=>{
   if(f.hit){u.hits++;log('FILTER',short(u.did));if(u.hits===3)sock.emit('warn');if(u.hits>=5){u.hits=0;return punish(u,'profanity')}}
   let rp=null;if(m.replyTo&&typeof m.replyTo.t==='string')rp={id:String(m.replyTo.id||'').slice(0,20),t:clean(m.replyTo.t.slice(0,140)).t,own:!!m.replyTo.own};
   r.n++;p.sock&&p.sock.emit('msg',{id:String(m.id).slice(0,20),t:f.t,replyTo:rp});ack({t:f.t});cnt(r);
+  if(!r.chatLog)r.chatLog=[];
   r.chatLog.push({sender:cid,msg:f.t,t:Date.now()})});
  sock.on('typing',b=>{const[,p]=peerOf();p&&p.sock&&p.sock.emit('typing',!!b)});
  sock.on('seen',ids=>{const[,p]=peerOf();if(p&&p.sock&&Array.isArray(ids))p.sock.emit('seen',ids.slice(0,50))});
@@ -107,6 +112,7 @@ io.on('connection',sock=>{
   if(!(r.media||r.n>=11))return ack({err:'locked'});if(rate())return ack({err:'slow'});
   const mime=String(m.mime).split(';')[0];if(!OKM.includes(mime)||!Buffer.isBuffer(m.data)||m.data.length>10e6)return ack({err:'bad'});
   p.sock&&p.sock.emit('media',{id:String(m.id||'').slice(0,20),mime,data:m.data});log('MEDIA',mime);ack({ok:1});
+  if(!r.chatLog)r.chatLog=[];
   r.chatLog.push({sender:cid,msg:`[Media: ${mime}]`,t:Date.now()})});
  for(const k of['media','rps','friend','fight','ttt']){
   sock.on(k+':ask',()=>{const[r,p]=peerOf();if(!r||!p)return;r.ask[k]=cid;p.sock&&p.sock.emit(k+':ask')});
@@ -171,5 +177,5 @@ app.use(express.static(path.join(__dirname,'public'),{dotfiles:'ignore'}));
 app.use(NF);
 setInterval(()=>{const n=Date.now();sessions.forEach((x,k)=>x<n&&sessions.delete(k))},600e3);
 const SELF=process.env.RENDER_EXTERNAL_URL||process.env.KEEPALIVE_URL;
-if(SELF)setInterval(()=>fetch(SELF+'/healthz').catch(()=>{}),4*60*1000+Math.floor(Math.random()*20000));
+if(SELF)setInterval(()=>fetch(SELF+'/healthz').catch(()=>{}),4*60*1000+Math.floor(Math.random()*60000));
 srv.listen(PORT,'0.0.0.0',()=>console.log('BokBok on',PORT));
